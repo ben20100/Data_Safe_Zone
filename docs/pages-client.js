@@ -1,11 +1,12 @@
 'use strict';
 (()=>{
+  const version='20261016_020628_847053';
   const base=new URL('data/',document.baseURI),cache=new Map();
   let worker=null,sequence=0;const pending=new Map();
   async function read(name){
     if(!cache.has(name))cache.set(name,(async()=>{
       if(typeof DecompressionStream==='undefined')throw new Error('최신 Chrome, Edge 또는 Safari에서 열어주세요.');
-      const response=await fetch(new URL(name+'.json.gz',base));
+      const url=new URL(name+'.json.gz',base);url.searchParams.set('v',version);const response=await fetch(url);
       if(!response.ok)throw new Error('정적 분석 자료를 불러오지 못했습니다. 새로고침해 주세요.');
       const bytes=new Uint8Array(await response.arrayBuffer());
       return bytes[0]===31&&bytes[1]===139?new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json():JSON.parse(new TextDecoder().decode(bytes));
@@ -22,8 +23,8 @@
     });
   }
   function runWorker(message){
-    if(!worker){worker=new Worker(new URL('simulation-worker.js',document.baseURI));worker.onmessage=e=>{const task=pending.get(e.data.id);if(!task)return;pending.delete(e.data.id);e.data.error?task.reject(new Error(e.data.error)):task.resolve(e.data.result);};worker.onerror=()=>{for(const p of pending.values())p.reject(new Error('브라우저 계산을 실행하지 못했습니다.'));pending.clear();worker.terminate();worker=null;};}
-    return new Promise((resolve,reject)=>{const id=++sequence;pending.set(id,{resolve,reject});worker.postMessage({...message,id,base:base.href});});
+    if(!worker){const url=new URL('simulation-worker.js',document.baseURI);url.searchParams.set('v',version);worker=new Worker(url);worker.onmessage=e=>{const task=pending.get(e.data.id);if(!task)return;pending.delete(e.data.id);e.data.error?task.reject(new Error(e.data.error)):task.resolve(e.data.result);};worker.onerror=()=>{for(const p of pending.values())p.reject(new Error('브라우저 계산을 실행하지 못했습니다.'));pending.clear();worker.terminate();worker=null;};}
+    return new Promise((resolve,reject)=>{const id=++sequence;pending.set(id,{resolve,reject});worker.postMessage({...message,id,base:base.href,version});});
   }
   async function simulate(body){
     const [c,category,available]=await Promise.all([common(),read('category-'+body.mid),candidates(body.origin,body.mid)]);

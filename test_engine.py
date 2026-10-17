@@ -1,6 +1,7 @@
 """Meaningful math and integration checks; run with the project Python environment."""
 import json
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import numpy as np
@@ -18,7 +19,7 @@ class MathTests(unittest.TestCase):
         utility = attractiveness[None, :] / distance
         probability = utility / utility.sum(axis=1, keepdims=True)
         demand = (pop[:, None] * probability).sum(axis=0)
-        expected = ((1 / distance) / demand[None, :]).sum(axis=1)
+        expected = (probability / demand[None, :]).sum(axis=1)
         a, q, covered, _, audit = mh3sfca(np.array([0, 0, 1, 1]), np.array([0, 1, 0, 1]),
             distance.ravel(), np.tile(attractiveness, 2), np.ones(4), np.ones(4), pop, np.ones(2))
         np.testing.assert_allclose(a, expected, rtol=1e-13)
@@ -27,12 +28,12 @@ class MathTests(unittest.TestCase):
         self.assertLess(audit['probability_max_error'], 1e-12)
 
     def test_duplicate_new_stores_keep_separate_supply_and_demand(self):
-        # A single origin and n identical stores => Q_j=P/n and A=n^2*w/P.
+        # v3: one origin with n identical stores => Q_j=P/n and A=n/P.
         for count in (1, 3, 5):
             a, q, _, _, _ = mh3sfca(np.zeros(count, int), np.arange(count), np.full(count, 100.),
                 np.ones(count), np.ones(count), np.ones(count), np.array([120.]), np.ones(count))
             np.testing.assert_allclose(q, np.full(count, 120 / count))
-            self.assertAlmostEqual(a[0], count**2 * .01 / 120)
+            self.assertAlmostEqual(a[0], count / 120)
 
     def test_no_active_choice_keeps_zero_and_no_nan(self):
         a, q, covered, _, _ = mh3sfca(np.array([0]), np.array([0]), np.array([100.]), np.zeros(1),
@@ -49,6 +50,12 @@ class MathTests(unittest.TestCase):
         self.assertFalse(selected[-1])
         self.assertFalse(valid[-2])
 
+    def test_legacy_baseline_is_rejected_before_loading_tables(self):
+        legacy = json.dumps({'status': 'complete', 'config': {'method': 'project_adapted_MH3SFCA_v1'}})
+        with patch.object(Path, 'read_text', return_value=legacy):
+            with self.assertRaisesRegex(RuntimeError, 'v3'):
+                Engine('legacy-fixture')
+
 
 class RealDataTests(unittest.TestCase):
     @classmethod
@@ -62,12 +69,13 @@ class RealDataTests(unittest.TestCase):
             with self.subTest(mid=mid):
                 x, _ = e.od(mid)
                 st = e.stores[e.stores.shinhan_mid_code.eq(mid)].reset_index(drop=True)
-                a, _, _, _, audit = mh3sfca(e.ids.get_indexer(x.res_cluster_id), pd.Index(st.shop_id).get_indexer(x.shop_id),
+                a, q, _, _, audit = mh3sfca(e.ids.get_indexer(x.res_cluster_id), pd.Index(st.shop_id).get_indexer(x.shop_id),
                     x.distance_effective_m.to_numpy(float), x.attractiveness_index.to_numpy(float),
                     x.alpha.to_numpy(float), x.beta.to_numpy(float), e.population, st.supply_units.to_numpy(float))
                 np.testing.assert_allclose(a, e.raw[mid], rtol=1e-9, atol=0)
                 self.assertLess(audit['probability_max_error'], 1e-10)
                 self.assertLess(abs(audit['demand_conservation_error']), 1e-5)
+                self.assertAlmostEqual(float((a * e.population).sum()), float(st.supply_units.to_numpy()[q > 0].sum()), places=6)
                 self.report['checks'].append({'mid': mid, 'reproduced': True, **audit})
 
     def test_categories_and_aggregate_use_real_quantile(self):
@@ -112,17 +120,19 @@ class RealDataTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             e.simulate(e.ids[0], '22', 'invalid', 'invalid', 1, float('nan'))
 
-    def test_tiny_scores_keep_real_improvement_and_zero_scenario_percentile(self):
+    def test_zero_scenario_percentile_and_actual_v3_decline(self):
         e = self.engine
         origin = 'split_twice_keep35_구로구_0004'
         c = e.candidates(origin, '22')[0]
         zero = e.simulate(origin, '22', c['market_id'], c['shop_id'], 0, c['default_attractiveness'])
         self.assertAlmostEqual(zero['before_percentile'], zero['after_percentile_fixed_baseline'])
         result = e.simulate(origin, '22', c['market_id'], c['shop_id'], 3, c['default_attractiveness'])
-        self.assertGreater(result['after'], result['before'])
+        # Unlike v1, this v3 scenario reduces the chosen origin's share of supply.
+        self.assertLess(result['after'], result['before'])
         selected = next(r for r in result['records'] if r['id'] == origin)
-        self.assertEqual(selected['state'], 'improved')
-        self.assertGreaterEqual(result['improved_population'], e.population[e.origin_index(origin)])
+        self.assertEqual(selected['state'], 'declined')
+        self.assertGreaterEqual(result['declined_population'], e.population[e.origin_index(origin)])
+        self.assertLess(abs(result['audit']['supply_conservation_error']), 1e-6)
 
     @classmethod
     def tearDownClass(cls):

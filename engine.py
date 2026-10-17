@@ -40,7 +40,7 @@ def lower_decile(values, population):
 
 
 def mh3sfca(oi, sj, distance, attractiveness, alpha, beta, population, supply):
-    """Identical log-space Huff normalization and final distance-weighted S/Q as baseline."""
+    """v3: log-space Huff normalization, then sum(H * S/Q)."""
     n = len(population)
     weight_log = -beta * np.log(np.maximum(distance, 10.0))
     active = attractiveness > 0
@@ -54,7 +54,7 @@ def mh3sfca(oi, sj, distance, attractiveness, alpha, beta, population, supply):
     p = np.divide(u, denominator[oi], out=np.zeros(len(oi)), where=denominator[oi] > 0)
     q = np.bincount(sj, weights=population[oi] * p, minlength=len(supply))
     ratio = np.divide(supply, q, out=np.zeros(len(q)), where=q > 0)
-    contributions = np.where(active & (q[sj] > 0), np.exp(weight_log) * ratio[sj], 0)
+    contributions = np.where(active & (q[sj] > 0), p * ratio[sj], 0)
     access = np.bincount(oi, weights=contributions, minlength=n)
     low_contribution = np.bincount(oi, weights=np.where((q[sj] > 0) & (q[sj] < 1), contributions, 0), minlength=n)
     review_share = np.divide(low_contribution, access, out=np.zeros(n), where=access > 0)
@@ -62,7 +62,9 @@ def mh3sfca(oi, sj, distance, attractiveness, alpha, beta, population, supply):
     demand_error = float(q.sum() - population[denominator > 0].sum())
     if not np.isfinite(access).all():
         raise ValueError('계산 결과가 수치 범위를 초과했습니다. 매력도와 계수를 확인하세요.')
-    return access, q, denominator > 0, review_share, {'probability_max_error': prob_error, 'demand_conservation_error': demand_error}
+    supply_error = float((access * population).sum() - supply[q > 0].sum())
+    return access, q, denominator > 0, review_share, {'probability_max_error': prob_error, 'demand_conservation_error': demand_error,
+                                                    'supply_conservation_error': supply_error}
 
 
 class Engine:
@@ -71,9 +73,9 @@ class Engine:
         candidates = sorted((WORKSPACE / 'MH3SFCA_작성본/outputs').glob('*/manifest.json'), reverse=True)
         if data_path:
             candidates = [Path(data_path) / 'manifest.json']
-        self.source = next((p.parent for p in candidates if json.loads(p.read_text(encoding='utf-8'))['status'] == 'complete'), None)
+        self.source = next((p.parent for p in candidates if (m := json.loads(p.read_text(encoding='utf-8'))).get('status') == 'complete' and m.get('config', {}).get('method') == 'huff_supply_allocation_v3'), None)
         if self.source is None:
-            raise RuntimeError('완료된 MH3SFCA 산출물이 없습니다.')
+            raise RuntimeError('완료된 v3 산출물이 없습니다. DASHBOARD_DATA_DIR에 huff_supply_allocation_v3 실행 폴더를 지정하세요.')
         self.manifest = json.loads((self.source / 'manifest.json').read_text(encoding='utf-8'))
         self.origins = pd.read_parquet(self.source / 'dim_origin.parquet').sort_values('res_cluster_id').reset_index(drop=True)
         self.ids = pd.Index(self.origins.res_cluster_id)
@@ -102,7 +104,8 @@ class Engine:
             raise ValueError('분석 대상 업종이 아닙니다.')
 
     def metadata(self):
-        return clean({'run_id': self.manifest['run_id'], 'created_at': self.manifest['created_at'],
+        return clean({'run_id': self.manifest['run_id'], 'created_at': self.manifest['created_at'], 'method': self.manifest['config']['method'],
+                      'final_formula': self.manifest['config']['final_formula'],
                       'industries': self.industries[['shinhan_mid_code', 'shinhan_mid_name']].to_dict('records'),
                       'districts': sorted(self.origins.gu.unique()), 'origin_count': len(self.ids),
                       'market_count': len(self.market_ids), 'population': self.population.sum(),
@@ -142,11 +145,15 @@ class Engine:
         cols = ['res_cluster_id', 'shop_id', 'distance_m', 'distance_effective_m', 'alpha', 'beta', 'market_id',
                 'attractiveness_index', 'huff_probability', 'potential_demand_at_store', 'supply_units_at_store', 'accessibility_contribution']
         x = pd.read_parquet(self.source / f'od_contributions/industry_{mid}.parquet', columns=cols)
-        nearest = x.groupby('res_cluster_id').distance_m.min().reindex(self.ids)
-        active = x[x.attractiveness_index.gt(0)].groupby('res_cluster_id').size().reindex(self.ids, fill_value=0)
-        weighted_distance = (x.distance_m * x.huff_probability).groupby(x.res_cluster_id).sum().reindex(self.ids)
+        positive = x[x.attractiveness_index.gt(0)]
+        nearest = positive.groupby('res_cluster_id').distance_m.min().reindex(self.ids)
+        active = positive.groupby('res_cluster_id').size().reindex(self.ids, fill_value=0)
+        weighted_distance = (x.distance_m * x.huff_probability).groupby(x.res_cluster_id).sum().reindex(self.ids).where(active.gt(0))
         typical_q = x[x.attractiveness_index.gt(0)].groupby('res_cluster_id').potential_demand_at_store.median().reindex(self.ids)
-        return x, {'nearest': nearest, 'active': active, 'weighted_distance': weighted_distance, 'typical_q': typical_q}
+        weighted_m = (x.attractiveness_index * x.huff_probability).groupby(x.res_cluster_id).sum().reindex(self.ids).where(active.gt(0))
+        weighted_q = (x.potential_demand_at_store * x.huff_probability).groupby(x.res_cluster_id).sum().reindex(self.ids).where(active.gt(0))
+        return x, {'nearest': nearest, 'active': active, 'weighted_distance': weighted_distance, 'typical_q': typical_q,
+                   'weighted_m': weighted_m, 'weighted_q': weighted_q}
 
     def detail(self, origin, mid='22', aggregate='percentile'):
         i = self.origin_index(origin)
@@ -166,8 +173,8 @@ class Engine:
             target = x[x.res_cluster_id.eq(origin)]
             active_target = target[target.attractiveness_index.gt(0)]
             metrics = []
-            definitions = [('active', '유효 선택 점포', '개소'), ('nearest', '최단 후보 보행거리', 'm'),
-                           ('weighted_distance', '선택확률 가중 보행거리', 'm'), ('typical_q', '후보 점포 잠재수요 중앙값', '명 상당')]
+            definitions = [('active', '유효 선택 점포', '개소'), ('nearest', '최근접 보행거리 · 양의 매력도', 'm'),
+                           ('weighted_m', '선택확률 가중 평균 매력도', '지수'), ('weighted_q', '이용 예상 점포의 경쟁 수요', '명 상당')]
             for key, label, unit in definitions:
                 series = stats[key]
                 metrics.append({'key': key, 'label': label, 'value': series.iloc[i], 'median': series.median(), 'unit': unit})
@@ -179,12 +186,10 @@ class Engine:
                     reasons.append('선택 가능한 유효 점포 수가 서울 인구클러스터 중앙값보다 적습니다.')
                 if stats['nearest'].iloc[i] > stats['nearest'].median():
                     reasons.append('가장 가까운 후보 점포까지의 보행거리가 서울 중앙값보다 깁니다.')
-                if stats['weighted_distance'].iloc[i] > stats['weighted_distance'].median():
-                    reasons.append('선택확률이 높은 점포까지의 평균 보행거리가 길어 거리감쇠의 영향을 받습니다.')
-                if stats['typical_q'].iloc[i] > stats['typical_q'].median():
-                    reasons.append('후보 점포의 배분 잠재수요 중앙값이 커, 점포당 공급/수요 비율이 낮아질 수 있습니다.')
+                if stats['weighted_q'].iloc[i] > stats['weighted_q'].median():
+                    reasons.append('선택확률로 가중한 점포의 경쟁 수요가 서울 중앙값보다 큽니다. 접근성은 각 점포의 선택확률과 공급/수요 비율을 함께 반영합니다.')
                 if not reasons:
-                    reasons.append('단일 변수만으로 낮은 접근성을 설명하기 어렵습니다. 점포별 거리감쇠와 공급/수요 비율을 함께 확인하세요.')
+                    reasons.append('단일 변수만으로 낮은 접근성을 설명하기 어렵습니다. 점포별 선택확률과 공급/수요 비율을 함께 확인하세요.')
             coeff = self.coefficients[self.coefficients.origin_gu_code.eq(o.origin_gu_code) & self.coefficients.shinhan_mid_code.eq(mid)]
             f = self.fact[self.fact.res_cluster_id.eq(origin) & self.fact.shinhan_mid_code.eq(mid)].iloc[0]
             top = target.sort_values('accessibility_contribution', ascending=False).head(5)
