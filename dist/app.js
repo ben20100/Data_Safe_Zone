@@ -16,6 +16,7 @@ const options = (items,value) => items.map(([v,t])=>`<option value="${esc(v)}" $
 const industryOptions = mid => options(state.meta.industries.map(i=>[i.shinhan_mid_code,i.shinhan_mid_name]),mid);
 function toast(message) { const el=$('#toast');el.textContent=message;el.hidden=false;clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.hidden=true,6500); }
 async function api(path,body) {
+  if(window.DashboardStaticClient)return window.DashboardStaticClient.request(path,body);
   const response = await fetch(`/api/${path}`, body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {});
   const data = await response.json(); if(!response.ok) throw new Error(data.error || '자료를 불러오지 못했습니다.'); return data;
 }

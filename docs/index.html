@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>서울 생활서비스 접근성 | 취약권역 진단</title>
+  <meta name="description" content="인구클러스터의 업종별 보행 접근성을 진단하고 상권 입점 시나리오를 비교합니다.">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="vendor/leaflet.css"><link rel="stylesheet" href="styles.css">
+  <script defer src="vendor/leaflet.js"></script><script defer src="pages-client.js"></script><script defer src="app.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <a href="#map" class="brand" aria-label="서울 생활서비스 접근성 홈"><span class="brand-icon"><svg viewBox="0 0 30 30" fill="none" aria-hidden="true"><path d="M15 24s8-8.2 8-14a8 8 0 1 0-16 0c0 5.8 8 14 8 14Z" stroke="currentColor" stroke-width="1.8"/><circle cx="15" cy="10" r="3" stroke="currentColor" stroke-width="1.8"/><path d="m7 19-4 7h24l-4-7" stroke="currentColor" stroke-width="1.8"/></svg></span><span>서울 생활서비스 <b>접근성</b></span></a>
+    <nav aria-label="주 메뉴"><button data-page="map" class="nav-item active" aria-current="page">취약권역 지도</button><button data-page="simulation" class="nav-item">시뮬레이션</button><button data-page="guide" class="nav-item">분석 안내</button></nav>
+    <div class="header-meta"><span class="live-dot"></span> 기준 데이터 연결<span class="header-date" id="run-date"></span></div>
+  </header>
+  <main id="workspace" class="workspace">
+    <aside class="sidebar" aria-label="분석 설정과 클러스터 목록"><div id="left-content"></div></aside>
+    <section class="map-stage" aria-label="서울 접근성 지도">
+      <div id="map" aria-label="서울시 인구클러스터와 상권 지도"></div>
+      <div class="map-top"><div class="map-context"><span class="purple-dot"></span><span id="map-caption">서울 보행 접근성</span><span class="context-divider"></span><button id="fit-map">⌗ 서울 전체</button></div></div>
+      <div class="map-bottom"><div class="map-legend" id="map-legend"></div><span class="map-credit">OSM 보행망 · 대표점 기준</span></div>
+      <div id="loading" class="loading" role="status"><span class="spinner"></span> 분석 자료를 불러오는 중</div>
+    </section>
+    <aside class="detail-panel" aria-label="선택한 클러스터의 설명"><div id="right-content"></div></aside>
+  </main>
+  <main id="guide-page" class="guide-page" hidden></main>
+  <div id="toast" class="toast" role="alert" hidden></div>
+</body>
+</html>

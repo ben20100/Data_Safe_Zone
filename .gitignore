@@ -8,7 +8,7 @@ venv/
 .env.*
 !.env.example
 cache/
-data/
+/data/
 verification.json
 *.parquet
 *.gpkg
