@@ -1,5 +1,20 @@
 'use strict';
+function summarizeImprovedVulnerable(origins, states) {
+  const totals={age55plus:0,disabled:0,welfare:0};
+  for(let i=0;i<origins.length;i++){
+    if(states[i]!=='improved')continue;
+    for(const key of Object.keys(totals)){
+      const value=origins[i][key];
+      // Missing estimates must not appear as zero beneficiaries.
+      if(value==null||!Number.isFinite(value)||value<0)totals[key]=null;
+      else if(totals[key]!==null)totals[key]+=value;
+    }
+  }
+  return totals;
+}
+if(typeof module!=='undefined')module.exports={summarizeImprovedVulnerable};
 (()=>{
+  if(typeof window==='undefined')return;
   const version='20261016_020628_847053';
   const base=new URL('data/',document.baseURI),cache=new Map();
   let worker=null,sequence=0;const pending=new Map();
@@ -31,7 +46,7 @@
     const candidate=available.find(row=>row.market_id===body.market&&row.shop_id===body.shop);if(!candidate)throw new Error('도달 가능한 상권의 입점 기준점을 선택하세요.');
     const result=await runWorker({mid:body.mid,ref:candidate.ref,count:body.count,attractiveness:body.attractiveness});
     const i=c.index.get(body.origin),before=result.before[i],after=result.after[i];
-    return {...result,origin:body.origin,mid:body.mid,market_id:body.market,count:body.count,candidate,
+    return {...result,improved_vulnerable_population:summarizeImprovedVulnerable(c.origins,result.states),origin:body.origin,mid:body.mid,market_id:body.market,count:body.count,candidate,
       attractiveness:body.attractiveness,before,after,delta:after-before,percent_change:before===0?null:(after-before)/before*100,
       before_percentile:category.response.records[i].percentile,fixed_threshold:category.response.threshold,review:result.review[i],
       records:category.response.records.map((r,j)=>({id:r.id,lon:r.lon,lat:r.lat,before:result.before[j],after:result.after[j],delta:result.deltas[j],state:result.states[j]}))};

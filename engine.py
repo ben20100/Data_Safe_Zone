@@ -39,6 +39,14 @@ def lower_decile(values, population):
     return selected, threshold, valid
 
 
+def improved_vulnerable_population(origins, improved):
+    totals = {}
+    for key, column in [('age55plus', 'estimated_age55plus'), ('disabled', 'estimated_disabled'), ('welfare', 'estimated_welfare')]:
+        values = origins.loc[np.asarray(improved, dtype=bool), column].to_numpy(float)
+        totals[key] = float(values.sum()) if (np.isfinite(values) & (values >= 0)).all() else None
+    return totals
+
+
 def mh3sfca(oi, sj, distance, attractiveness, alpha, beta, population, supply):
     """v3: log-space Huff normalization, then sum(H * S/Q)."""
     n = len(population)
@@ -279,6 +287,7 @@ class Engine:
                 'before_percentile': self.percentiles[mid].iloc[i],
                 'after_percentile_fixed_baseline': ((before < after[i]).sum() + ((before == after[i]).sum() + 1) / 2) / len(before) * 100 if (before == after[i]).any() else (before < after[i]).sum() / len(before) * 100,
                 'improved_population': self.population[improved].sum(), 'declined_population': self.population[declined].sum(),
+                'improved_vulnerable_population': improved_vulnerable_population(self.origins, improved),
                 'recovered_population': self.population[recovered].sum(), 'improved_clusters': int(improved.sum()),
                 'declined_clusters': int(declined.sum()), 'fixed_threshold': threshold,
                 'new_store_demands': q[len(base_stores):].tolist(), 'audit': audit, 'baseline_audit': baseline_audit,

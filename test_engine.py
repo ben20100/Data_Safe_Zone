@@ -7,10 +7,21 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from engine import Engine, ROOT, lower_decile, mh3sfca
+from engine import Engine, ROOT, lower_decile, mh3sfca, improved_vulnerable_population
 
 
 class MathTests(unittest.TestCase):
+    def test_improved_vulnerable_population(self):
+        origins = pd.DataFrame({'estimated_age55plus': [20.5, 90., 4.5],
+                                'estimated_disabled': [3., 10., 2.],
+                                'estimated_welfare': [6., 30., 1.]})
+        self.assertEqual(improved_vulnerable_population(origins, [True, False, True]),
+                         {'age55plus': 25., 'disabled': 5., 'welfare': 7.})
+        self.assertEqual(improved_vulnerable_population(origins, [False] * 3),
+                         {'age55plus': 0., 'disabled': 0., 'welfare': 0.})
+        origins.loc[0, 'estimated_disabled'] = np.nan
+        self.assertIsNone(improved_vulnerable_population(origins, [True, False, True])['disabled'])
+
     def test_matches_independent_direct_formula(self):
         # Two origins and two stores. Reference computes each p, Q and A directly.
         distance = np.array([[100., 300.], [200., 100.]])
@@ -100,6 +111,9 @@ class RealDataTests(unittest.TestCase):
                 result = e.simulate(origin, mid, c['market_id'], c['shop_id'], count, c['default_attractiveness'])
                 self.assertEqual(len(result['records']), len(e.ids))
                 self.assertEqual(len(result['new_store_demands']), count)
+                improved = np.array([r['state'] == 'improved' for r in result['records']])
+                for key, column in [('age55plus', 'estimated_age55plus'), ('disabled', 'estimated_disabled'), ('welfare', 'estimated_welfare')]:
+                    self.assertAlmostEqual(result['improved_vulnerable_population'][key], float(e.origins.loc[improved, column].sum()))
                 self.assertLess(result['audit']['probability_max_error'], 1e-10)
                 self.assertLess(abs(result['audit']['demand_conservation_error']), 1e-5)
                 if count == 0:
